@@ -343,15 +343,23 @@ void IEC62056Component::loop() {
           std::string val1;
           std::string val2;
 
-          if (!parse_line_((const char *) in_buf_, obis, val1, val2)) {
-            ESP_LOGE(TAG, "Invalid frame format: '%s'", in_buf_);
-            break;
-          }
-
-          // Update all matching sensors
-          auto range = sensors_.equal_range(obis);
-          for (auto it = range.first; it != range.second; ++it) {
-            set_sensor_value_(it, val1.c_str(), val2.c_str());
+          {
+            const char *pos = (const char *) in_buf_;
+            bool first = true;
+            while (*pos) {
+              const char *next = parse_line_(pos, obis, val1, val2);
+              if (!next) {
+                if (first)
+                  ESP_LOGE(TAG, "Invalid frame format: '%s'", in_buf_);
+                break;
+              }
+              first = false;
+              auto range = sensors_.equal_range(obis);
+              for (auto it = range.first; it != range.second; ++it) {
+                set_sensor_value_(it, val1.c_str(), val2.c_str());
+              }
+              pos = next;
+            }
           }
         }
       }
@@ -540,15 +548,23 @@ void IEC62056Component::loop() {
             break;
           }
 
-          if (!parse_line_((const char *) in_buf_, obis, val1, val2)) {
-            ESP_LOGE(TAG, "Invalid frame format: '%s'", in_buf_);
-            break;
-          }
-
-          // Update all matching sensors
-          auto range = sensors_.equal_range(obis);
-          for (auto it = range.first; it != range.second; ++it) {
-            set_sensor_value_(it, val1.c_str(), val2.c_str());
+          {
+            const char *pos = (const char *) in_buf_;
+            bool first = true;
+            while (*pos) {
+              const char *next = parse_line_(pos, obis, val1, val2);
+              if (!next) {
+                if (first)
+                  ESP_LOGE(TAG, "Invalid frame format: '%s'", in_buf_);
+                break;
+              }
+              first = false;
+              auto range = sensors_.equal_range(obis);
+              for (auto it = range.first; it != range.second; ++it) {
+                set_sensor_value_(it, val1.c_str(), val2.c_str());
+              }
+              pos = next;
+            }
           }
         }
       }
@@ -677,40 +693,39 @@ bool IEC62056Component::validate_obis_(const std::string &obis) {
   return true;
 }
 
-bool IEC62056Component::parse_line_(const char *line, std::string &out_obis, std::string &out_value1,
+const char* IEC62056Component::parse_line_(const char *line, std::string &out_obis, std::string &out_value1,
                                     std::string &out_value2) {
-  const char *open_bracket = nullptr;
-  const char *close_bracket = nullptr;
-  const char *open_bracket2 = nullptr;
-  const char *close_bracket2 = nullptr;
+  const char *open_bracket = strchr(line, '(');
+  if (!open_bracket)
+    return nullptr;
 
-  const char *p = line;
-  while (*p++) {
-    if ('(' == *p && !open_bracket) {
-      open_bracket = p;
-    } else if (')' == *p && !close_bracket) {
-      close_bracket = p;
-    } else if ('(' == *p && !open_bracket2) {
-      open_bracket2 = p;
-    } else if (')' == *p && !close_bracket2) {
-      close_bracket2 = p;
-    }
-  }
-
-  if (!open_bracket || !close_bracket || close_bracket < open_bracket) {
-    return false;
-  }
+  const char *close_bracket = strchr(open_bracket + 1, ')');
+  if (!close_bracket)
+    return nullptr;
 
   out_obis.assign(line, open_bracket - line);
   out_value1.assign(open_bracket + 1, close_bracket - open_bracket - 1);
 
-  if (!(!open_bracket2 || !close_bracket2 || close_bracket2 < open_bracket2)) {
-    out_value2.assign(open_bracket2 + 1, close_bracket2 - open_bracket2 - 1);
+  const char *next = close_bracket + 1;
+
+  // A second '(' immediately after ')' is a second value group: OBIS(val1)(val2).
+  // If not immediately adjacent, it belongs to the next OBIS entry on this line.
+  if (*next == '(') {
+    const char *close_bracket2 = strchr(next + 1, ')');
+    if (close_bracket2) {
+      out_value2.assign(next + 1, close_bracket2 - next - 1);
+      next = close_bracket2 + 1;
+    } else {
+      out_value2.erase();
+    }
   } else {
     out_value2.erase();
   }
 
-  return validate_obis_(out_obis);
+  if (!validate_obis_(out_obis))
+    return nullptr;
+
+  return next;
 }
 
 void IEC62056Component::clear_uart_input_buffer_() {

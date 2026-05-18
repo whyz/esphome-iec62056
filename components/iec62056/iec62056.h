@@ -72,7 +72,8 @@ class IEC62056Component : public Component, public uart::UARTDevice {
   }
 
  protected:
-  bool parse_line_(const char *line, std::string &out_obis, std::string &out_value1, std::string &out_value2);
+  // Returns pointer past the parsed entry on success, nullptr on failure.
+  const char* parse_line_(const char *line, std::string &out_obis, std::string &out_value1, std::string &out_value2);
   /// Reset values for all sensors.
   void reset_all_sensors_();
   /// Sets sensor value. Detects sensor type. It does not publish the value.
